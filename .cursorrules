@@ -1,0 +1,16 @@
+# Project: nook
+# Ecosystem: Typescript
+
+You are working on a TypeScript project.
+Runtime: bun
+Package manager: pnpm
+Frontend: react-vite, native-uniwind
+Backend: hono
+Database: postgres with prisma
+Auth: better-auth
+Testing: vitest-playwright
+Validation: zod
+
+Follow existing code patterns and conventions.
+Use the established project structure.
+Keep this file updated when the project structure changes.

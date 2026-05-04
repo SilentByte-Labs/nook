@@ -1,0 +1,38 @@
+{
+  "name": "nook",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "type": "module",
+  "scripts": {
+    "dev": "pnpm -r dev",
+    "build": "pnpm -r build",
+    "check-types": "pnpm -r --if-present check-types",
+    "dev:native": "pnpm --filter native dev",
+    "dev:web": "pnpm --filter web dev",
+    "dev:server": "pnpm --filter server dev",
+    "db:push": "pnpm --filter @nook/db db:push",
+    "db:studio": "pnpm --filter @nook/db db:studio",
+    "db:generate": "pnpm --filter @nook/db db:generate",
+    "db:migrate": "pnpm --filter @nook/db db:migrate",
+    "db:start": "pnpm --filter @nook/db db:start",
+    "db:watch": "pnpm --filter @nook/db db:watch",
+    "db:stop": "pnpm --filter @nook/db db:stop",
+    "db:down": "pnpm --filter @nook/db db:down",
+    "check": "biome check --write ."
+  },
+  "dependencies": {
+    "@nook/env": "workspace:*",
+    "dotenv": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.4.14",
+    "@nook/config": "workspace:*",
+    "@types/bun": "catalog:",
+    "typescript": "^6.0.3"
+  },
+  "packageManager": "pnpm@10.33.2"
+}

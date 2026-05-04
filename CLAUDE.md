@@ -1,0 +1,72 @@
+# nook
+
+This file provides context about the project for AI assistants.
+
+## Project Overview
+
+- **Ecosystem**: Typescript
+
+## Tech Stack
+
+- **Runtime**: bun
+- **Package Manager**: pnpm
+
+### Frontend
+
+- Framework: react-vite, native-uniwind
+- CSS: tailwind
+- UI Library: shadcn-ui
+- State: zustand
+
+### Backend
+
+- Framework: hono
+- Validation: zod
+
+### Database
+
+- Database: postgres
+- ORM: prisma
+
+### Authentication
+
+- Provider: better-auth
+
+### Additional Features
+
+- Testing: vitest-playwright
+- Realtime: socket-io
+- Logging: pino
+
+## Project Structure
+
+```
+nook/
+├── apps/
+│   ├── web/         # Frontend application
+│   ├── native/      # Mobile application (React Native)
+│   └── server/      # Backend API
+├── packages/
+│   ├── auth/        # Authentication
+│   └── db/          # Database schema
+```
+
+## Common Commands
+
+- `pnpm install` - Install dependencies
+- `pnpm dev` - Start development server
+- `pnpm build` - Build for production
+- `pnpm test` - Run tests
+- `pnpm db:push` - Push database schema
+- `pnpm db:studio` - Open database UI
+
+## Maintenance
+
+Keep CLAUDE.md updated when:
+
+- Adding/removing dependencies
+- Changing project structure
+- Adding new features or services
+- Modifying build/dev workflows
+
+AI assistants should suggest updates to this file when they notice relevant changes.
