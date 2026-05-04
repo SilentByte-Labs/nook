@@ -18,6 +18,7 @@
     "@hookform/resolvers": "^5.2.2",
     "@nook/auth": "workspace:*",
     "@nook/env": "workspace:*",
+    "@nook/types": "workspace:*",
     "@prisma/client": "catalog:",
     "@tailwindcss/vite": "^4.2.4",
     "@tanstack/react-form": "catalog:",

@@ -1,8 +1,10 @@
 # nook
 
-This project was created with [Better Fullstack](https://github.com/Marve10s/Better-Fullstack), a modern TypeScript stack that combines React, Vite SPA, Hono, and more.
+**nook** is a self-hosted TypeScript monorepo for a private media experience: a **web** client (React + Vite, with optional **Tauri** for desktop), a **mobile** app (Expo / React Native), and a **Hono** API on **Bun** backed by **PostgreSQL** and **Better Auth**. You own your data and your files—including an MVP that lets you **upload videos to your server** and **stream them in the browser** (session-protected API, range requests for seeking), like a small personal Netflix.
 
-## Features
+The repo was initially scaffolded with [Better Fullstack](https://github.com/Marve10s/Better-Fullstack).
+
+## Stack
 
 - **TypeScript** - For type safety and improved developer experience
 - **React + Vite** - Client-routed React SPA powered by Vite
@@ -19,6 +21,10 @@ This project was created with [Better Fullstack](https://github.com/Marve10s/Bet
 - **TanStack Query** - Async state management & data fetching
 - **TanStack Table** - Headless table with sorting, filtering & pagination
 - **Tauri** - Build native desktop applications
+
+## Lokales Video-Streaming (MVP)
+
+Eigenes Hosten von Filmen/Videos mit Upload, DB-Metadaten und Browser-Streaming. Übersicht: [STREAMING_MVP.md](./STREAMING_MVP.md), ausführlich: [doc/mvp-streaming.md](./doc/mvp-streaming.md).
 
 ## Getting Started
 

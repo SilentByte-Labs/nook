@@ -3,7 +3,9 @@ import { createBrowserRouter } from "react-router";
 import AppShell from "./app-shell";
 import Dashboard from "./routes/dashboard";
 import Home from "./routes/home";
+import Library from "./routes/library";
 import Login from "./routes/login";
+import Watch from "./routes/watch";
 
 function NotFound() {
   return (
@@ -22,6 +24,8 @@ export const router = createBrowserRouter([
       { index: true, element: <Home /> },
       { path: "login", element: <Login /> },
       { path: "dashboard", element: <Dashboard /> },
+      { path: "library", element: <Library /> },
+      { path: "watch/:id", element: <Watch /> },
       { path: "*", element: <NotFound /> },
     ],
   },

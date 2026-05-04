@@ -1,0 +1,18 @@
+model Media {
+  id               String   @id @default(cuid())
+  userId           String
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title            String
+  description      String?
+  /// Relativer Pfad unter MEDIA_ROOT (z. B. userId/uuid.mp4)
+  storageKey       String   @unique
+  mimeType         String
+  sizeBytes        BigInt
+  originalFilename String
+  durationSec      Int?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@index([userId])
+  @@map("media")
+}

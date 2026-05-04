@@ -13,6 +13,7 @@
     "@nook/auth": "workspace:*",
     "@nook/db": "workspace:*",
     "@nook/env": "workspace:*",
+    "@nook/types": "workspace:*",
     "better-auth": "catalog:",
     "dotenv": "catalog:",
     "hono": "^4.12.16",
