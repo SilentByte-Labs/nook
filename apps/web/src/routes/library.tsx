@@ -42,7 +42,7 @@ export default function Library() {
   const uploadMutation = useMutation({
     mutationFn: uploadMedia,
     onSuccess: () => {
-      toast.success("Video hochgeladen");
+      toast.success("Upload fertig — Transcoding gestartet.");
       setTitle("");
       setDescription("");
       setFile(null);
@@ -167,6 +167,7 @@ export default function Library() {
                     ) : null}
                   </CardHeader>
                   <CardContent className="text-muted-foreground text-xs">
+                    <p>Status: {item.transcodeStatus}</p>
                     <p>{item.mimeType}</p>
                     <p>
                       {(Number(item.sizeBytes) / (1024 * 1024)).toFixed(1)} MiB
@@ -175,9 +176,13 @@ export default function Library() {
                   <CardFooter className="flex flex-wrap gap-2 border-t border-border pt-3">
                     <Link
                       to={`/watch/${item.id}`}
-                      className={buttonVariants({ variant: "default" })}
+                      className={buttonVariants({
+                        variant: item.transcodeStatus === "READY" ? "default" : "outline",
+                      })}
                     >
-                      Abspielen
+                      {item.transcodeStatus === "READY"
+                        ? "Abspielen"
+                        : "Details / Status"}
                     </Link>
                     <Button
                       variant="outline"

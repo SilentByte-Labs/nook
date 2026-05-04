@@ -1,17 +1,34 @@
+enum TranscodeStatus {
+  PENDING
+  PROCESSING
+  READY
+  FAILED
+}
+
+enum DeliveryMode {
+  AV1_PROGRESSIVE
+  HLS_H264
+}
+
 model Media {
-  id               String   @id @default(cuid())
+  id               String            @id @default(cuid())
   userId           String
-  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
   title            String
   description      String?
-  /// Relativer Pfad unter MEDIA_ROOT (z. B. userId/uuid.mp4)
-  storageKey       String   @unique
+  /// Objekt-Key im S3-Bucket (Original-Upload)
+  sourceObjectKey  String            @unique
   mimeType         String
   sizeBytes        BigInt
   originalFilename String
   durationSec      Int?
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
+  transcodeStatus  TranscodeStatus   @default(PENDING)
+  deliveryMode     DeliveryMode?
+  /// JSON: AV1 { type, objectKey } oder HLS { type, prefix, masterKey }
+  playbackMeta     Json?
+  transcodeError   String?
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
 
   @@index([userId])
   @@map("media")

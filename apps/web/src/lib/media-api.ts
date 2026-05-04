@@ -41,6 +41,11 @@ export function mediaStreamUrl(id: string): string {
   return `${apiBase()}/api/media/${id}/stream`;
 }
 
+/** HLS-Master-Playlist (nur sinnvoll bei deliveryMode HLS). */
+export function mediaHlsMasterUrl(id: string): string {
+  return `${apiBase()}/api/media/${id}/hls/master.m3u8`;
+}
+
 export async function uploadMedia(form: FormData): Promise<MediaDetailDto> {
   const res = await fetch(`${apiBase()}/api/media`, {
     method: "POST",

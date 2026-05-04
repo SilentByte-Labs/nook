@@ -1,49 +1,54 @@
-# MVP: Lokales Video-Streaming („Netflix“ für eigene Dateien)
+# MVP: Video-Streaming mit RustFS (S3) und Transcoding
 
 ## Überblick
 
-Videos werden per Browser auf den **Server** hochgeladen, als Dateien unter einem konfigurierbaren **`MEDIA_ROOT`** gespeichert und Metadaten in PostgreSQL (**Tabelle `media`**) abgelegt. Die Wiedergabe erfolgt über einen **HTTP-GET**-Endpoint mit **Byte-Range-Unterstützung** (`206 Partial Content`), damit der Browser `<video>` scrubben und nahtlos streamen kann.
+Uploads gehen in einen **S3-kompatiblen** Bucket (z. B. **RustFS**) unter `originals/…`. Ein **BullMQ**-Job (Redis) startet den **`@nook/transcode-worker`**, der mit **FFmpeg** bevorzugt **AV1** (`libsvtav1`) erzeugt; scheitert das, folgt **HLS** (fMP4, **H.264** + AAC). Metadaten und Status liegen in PostgreSQL (`Media`: `transcodeStatus`, `deliveryMode`, `playbackMeta`).
+
+Die API nutzt **Buns `S3Client`** (kein AWS SDK) für Upload, Delete und Range-Streaming über `S3File` (Blob-API).
 
 ## Architektur
 
 | Komponente | Rolle |
 |------------|--------|
-| `apps/server` | Hono-API: Upload (multipart), Liste, Detail, Löschen, Stream mit `Range` |
-| `packages/db` | Prisma-Modell `Media`, Relation zu `User` |
-| `packages/env` | `MEDIA_ROOT`, `MAX_UPLOAD_BYTES` (Server) |
-| `@nook/types` | DTOs `MediaListItemDto`, `MediaDetailDto`, `MediaListResponse` |
-| `apps/web` | Routen `/library`, `/watch/:id`, TanStack Query, `<video crossOrigin="use-credentials">` |
+| `apps/server` | Hono: Upload zu S3, BullMQ enqueue, authentifizierte Streams / HLS-Manifest & Segmente |
+| `@nook/storage` | Gemeinsamer Zugriff auf `S3Client` / `s3File()` |
+| `@nook/transcode-worker` | BullMQ-Consumer: Download Original → FFmpeg → Upload transcodierte Objekte → Prisma-Update |
+| `packages/db` | Prisma `Media` inkl. Enums `TranscodeStatus`, `DeliveryMode` |
+| `packages/env` | S3-, Redis- und optionale Temp-Pfad-Variablen |
+| `@nook/types` | DTOs + `TRANSCODE_QUEUE_NAME` |
+| `apps/web` | `/library`, `/watch/:id`, **hls.js** für HLS, Polling bis `READY` |
 
 ## Datenmodell (`media`)
 
-- `userId`: Besitzer (Better Auth `User`)
-- `storageKey`: relativer Pfad unter `MEDIA_ROOT` (POSIX-Pfadfragmente, keine Traversal-Zeichen)
-- `mimeType`, `sizeBytes` (`BigInt` in DB; API als String), `originalFilename`
-- `durationSec`: optional vorbereitet, im MVP nicht befüllt
+- `sourceObjectKey`: Original im Bucket
+- `transcodeStatus`: `PENDING` → `PROCESSING` → `READY` | `FAILED`
+- `deliveryMode`: `AV1_PROGRESSIVE` | `HLS_H264` (wenn `READY`)
+- `playbackMeta` (JSON): `{ type: 'av1', objectKey }` oder `{ type: 'hls', prefix, masterKey, objectKeys[] }`
+- `transcodeError`: bei `FAILED`
 
-## API (alle mit Session; ohne gültige Session → `401`)
+## API (Session erforderlich)
 
 | Methode | Pfad | Beschreibung |
 |---------|------|----------------|
-| `GET` | `/api/media` | Liste `{ items: MediaListItemDto[] }` |
-| `POST` | `/api/media` | `multipart/form-data`: `title`, optional `description`, `file` |
-| `GET` | `/api/media/:id` | JSON `MediaDetailDto` |
-| `DELETE` | `/api/media/:id` | `204`, löscht DB + Datei |
-| `GET` | `/api/media/:id/stream` | Videostream; Header `Accept-Ranges`, optional `Range` → `206` |
-| `HEAD` | `/api/media/:id/stream` | wie GET ohne Body (Größe/Typ für Player) |
+| `GET` | `/api/media` | Liste inkl. `transcodeStatus` |
+| `POST` | `/api/media` | multipart → S3 + Queue-Job |
+| `GET` | `/api/media/:id` | Detail inkl. `playback`, Fehler, Status |
+| `DELETE` | `/api/media/:id` | DB + alle bekannten S3-Keys |
+| `GET` | `/api/media/:id/stream` | Nur AV1-Progressive (`READY`), Range möglich |
+| `GET` | `/api/media/:id/hls/:filename` | HLS: `master.m3u8` (Zeilen rewrite auf API-URLs), Segmente mit Range |
+| `HEAD` | … | analog ohne Body wo implementiert |
 
-## Streaming-Verhalten
+## Migrationen
 
-- Ohne `Range`: `200`, komplette Datei, `Content-Length` = Dateigröße.
-- Mit `Range: bytes=start-end`: `206`, `Content-Range`, nur der angefragte Abschnitt.
-- Ungeeignete Range → `416` mit `Content-Range: bytes */size`.
+- `20250504120000_add_media` — initiale `media`-Tabelle  
+- `20250505120000_rustfs_transcode` — Umbenennung `storageKey` → `sourceObjectKey`, Enums, JSON-Felder  
+
+```bash
+pnpm db:migrate
+```
 
 ## MVP-Grenzen
 
-- Kein Transcoding; empfohlen: MP4 (H.264/AAC) oder andere vom Browser direkt decodierbare Formate.
-- Kein HLS/DASH, keine mehrstufigen Qualitäten.
-- Nur Besitzer sieht/löscht eigene Einträge.
-
-## Migration
-
-SQL liegt unter `packages/db/prisma/migrations/20250504120000_add_media/migration.sql`. Einmal `pnpm db:migrate` oder bei Bedarf `pnpm db:push` aus dem Workspace ausführen (siehe [development.md](./development.md)).
+- Kein DASH; ein HLS-Master.
+- Keine GPU-Pipeline im Worker-Skript (nur FFmpeg-Encoder wie vorhanden).
+- Lokales Redis erforderlich für BullMQ.

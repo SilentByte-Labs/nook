@@ -1,0 +1,24 @@
+{
+  "name": "@nook/transcode-worker",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun run --watch src/index.ts",
+    "start": "bun run src/index.ts",
+    "check-types": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@nook/db": "workspace:*",
+    "@nook/env": "workspace:*",
+    "@nook/storage": "workspace:*",
+    "@nook/types": "workspace:*",
+    "bullmq": "^5.76.5",
+    "ioredis": "^5.10.1"
+  },
+  "devDependencies": {
+    "@nook/config": "workspace:*",
+    "@types/bun": "catalog:",
+    "typescript": "^6.0.3"
+  }
+}

@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { Link, useNavigate, useParams } from "react-router";
+import Hls from "hls.js";
 
 import { buttonVariants } from "@/components/ui/button";
 import {
@@ -11,12 +12,17 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { authClient } from "@/lib/auth-client";
-import { fetchMediaDetail, mediaStreamUrl } from "@/lib/media-api";
+import {
+  fetchMediaDetail,
+  mediaHlsMasterUrl,
+  mediaStreamUrl,
+} from "@/lib/media-api";
 
 export default function Watch() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { data: session, isPending: sessionPending } = authClient.useSession();
+  const videoRef = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
     if (!session && !sessionPending) {
@@ -28,7 +34,62 @@ export default function Watch() {
     queryKey: ["media", "detail", id],
     queryFn: () => fetchMediaDetail(id!),
     enabled: !!session && !!id,
+    refetchInterval: (q) => {
+      const s = q.state.data?.transcodeStatus;
+      return s === "PENDING" || s === "PROCESSING" ? 2500 : false;
+    },
   });
+
+  useEffect(() => {
+    const data = detailQuery.data;
+    const el = videoRef.current;
+    if (!data || !el || !id) {
+      return;
+    }
+
+    if (data.transcodeStatus !== "READY") {
+      el.removeAttribute("src");
+      return;
+    }
+
+    if (data.deliveryMode === "HLS_H264" && data.playback?.type === "hls") {
+      const src = mediaHlsMasterUrl(id);
+      el.crossOrigin = "use-credentials";
+
+      if (Hls.isSupported()) {
+        const hls = new Hls({
+          xhrSetup(xhr) {
+            xhr.withCredentials = true;
+          },
+        });
+        hls.loadSource(src);
+        hls.attachMedia(el);
+        return () => {
+          hls.destroy();
+        };
+      }
+
+      el.src = src;
+      return () => {
+        el.removeAttribute("src");
+        el.load();
+      };
+    }
+
+    if (
+      data.deliveryMode === "AV1_PROGRESSIVE" &&
+      data.playback?.type === "av1"
+    ) {
+      el.src = mediaStreamUrl(id);
+      el.crossOrigin = "use-credentials";
+      return () => {
+        el.removeAttribute("src");
+        el.load();
+      };
+    }
+
+    return undefined;
+  }, [detailQuery.data, id]);
 
   if (sessionPending || !session) {
     return (
@@ -45,6 +106,8 @@ export default function Watch() {
       </main>
     );
   }
+
+  const d = detailQuery.data;
 
   return (
     <main className="container mx-auto max-w-4xl space-y-6 px-4 py-8">
@@ -63,31 +126,48 @@ export default function Watch() {
         <p className="text-destructive text-sm">
           {(detailQuery.error as Error).message}
         </p>
-      ) : detailQuery.data ? (
+      ) : d ? (
         <>
           <Card>
             <CardHeader>
-              <CardTitle>{detailQuery.data.title}</CardTitle>
-              {detailQuery.data.description ? (
-                <CardDescription>{detailQuery.data.description}</CardDescription>
+              <CardTitle>{d.title}</CardTitle>
+              {d.description ? (
+                <CardDescription>{d.description}</CardDescription>
               ) : null}
             </CardHeader>
             <CardContent className="space-y-2 text-muted-foreground text-xs">
-              <p>{detailQuery.data.mimeType}</p>
-              <p>{detailQuery.data.originalFilename}</p>
+              <p>Status: {d.transcodeStatus}</p>
+              {d.deliveryMode ? <p>Modus: {d.deliveryMode}</p> : null}
+              <p>{d.mimeType}</p>
+              <p>{d.originalFilename}</p>
+              {d.transcodeError ? (
+                <p className="text-destructive">{d.transcodeError}</p>
+              ) : null}
             </CardContent>
           </Card>
 
-          <div className="bg-muted ring-border aspect-video w-full max-w-4xl ring-1">
-            <video
-              key={id}
-              src={mediaStreamUrl(id)}
-              controls
-              playsInline
-              className="size-full"
-              crossOrigin="use-credentials"
-            />
-          </div>
+          {d.transcodeStatus === "PENDING" || d.transcodeStatus === "PROCESSING" ? (
+            <p className="text-muted-foreground text-sm">
+              Transcoding läuft — diese Seite aktualisiert sich automatisch.
+            </p>
+          ) : null}
+
+          {d.transcodeStatus === "FAILED" ? (
+            <p className="text-destructive text-sm">
+              Wiedergabe nicht möglich. Siehe Fehlermeldung oben.
+            </p>
+          ) : null}
+
+          {d.transcodeStatus === "READY" ? (
+            <div className="bg-muted ring-border aspect-video w-full max-w-4xl ring-1">
+              <video
+                ref={videoRef}
+                controls
+                playsInline
+                className="size-full"
+              />
+            </div>
+          ) : null}
         </>
       ) : null}
     </main>

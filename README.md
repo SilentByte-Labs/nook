@@ -1,6 +1,6 @@
 # nook
 
-**nook** is a self-hosted TypeScript monorepo for a private media experience: a **web** client (React + Vite, with optional **Tauri** for desktop), a **mobile** app (Expo / React Native), and a **Hono** API on **Bun** backed by **PostgreSQL** and **Better Auth**. You own your data and your files—including an MVP that lets you **upload videos to your server** and **stream them in the browser** (session-protected API, range requests for seeking), like a small personal Netflix.
+**nook** is a self-hosted TypeScript monorepo for a private media experience: a **web** client (React + Vite, with optional **Tauri** for desktop), a **mobile** app (Expo / React Native), and a **Hono** API on **Bun** backed by **PostgreSQL** and **Better Auth**. You own your data and your files—including a media MVP that **uploads to S3-compatible storage (e.g. RustFS)**, **transcodes** with **FFmpeg** (AV1 preferred, else HLS/H.264) via **BullMQ** and **Redis**, and **streams** in the browser (session-protected API, **hls.js** where needed).
 
 The repo was initially scaffolded with [Better Fullstack](https://github.com/Marve10s/Better-Fullstack).
 
@@ -21,6 +21,9 @@ The repo was initially scaffolded with [Better Fullstack](https://github.com/Mar
 - **TanStack Query** - Async state management & data fetching
 - **TanStack Table** - Headless table with sorting, filtering & pagination
 - **Tauri** - Build native desktop applications
+- **RustFS / S3** - Object storage (Bun `S3Client`)
+- **Redis + BullMQ** - Transcode job queue
+- **hls.js** - HLS playback in the browser
 
 ## Lokales Video-Streaming (MVP)
 
@@ -70,9 +73,13 @@ nook/
 │   ├── native/      # Mobile application (React Native, Expo)
 │   └── server/      # Backend API (Hono)
 ├── packages/
-│   ├── api/         # API layer / business logic
-│   ├── auth/        # Authentication configuration & logic
-│   └── db/          # Database schema & queries
+│   ├── auth/        # Better Auth configuration
+│   ├── config/      # Shared TypeScript config
+│   ├── db/          # Prisma schema & client
+│   ├── env/         # Validated environment (T3)
+│   ├── storage/     # Bun S3 client for RustFS
+│   ├── transcode-worker/  # BullMQ + FFmpeg worker
+│   └── types/       # Shared DTOs
 ```
 
 ## Available Scripts
@@ -81,6 +88,7 @@ nook/
 - `pnpm run build`: Build all applications
 - `pnpm run dev:web`: Start only the web application
 - `pnpm run dev:server`: Start only the server
+- `pnpm run dev:worker`: Start only the transcode worker (needs Redis + ffmpeg)
 - `pnpm run check-types`: Check TypeScript types across all apps
 - `pnpm run dev:native`: Start the React Native/Expo development server
 - `pnpm run db:push`: Push schema changes to database

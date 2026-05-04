@@ -1,3 +1,9 @@
+import type {
+  DeliveryModeDto,
+  PlaybackMeta,
+  TranscodeStatusDto,
+} from "./transcode";
+
 /**
  * Medien-API: gemeinsame DTOs für Server-JSON und Web-Client.
  * `sizeBytes` als String, weil JSON kein BigInt serialisiert.
@@ -9,6 +15,7 @@ export type MediaListItemDto = {
   mimeType: string;
   sizeBytes: string;
   createdAt: string;
+  transcodeStatus: TranscodeStatusDto;
 };
 
 export type MediaDetailDto = MediaListItemDto & {
@@ -16,6 +23,10 @@ export type MediaDetailDto = MediaListItemDto & {
   originalFilename: string;
   durationSec: number | null;
   updatedAt: string;
+  deliveryMode: DeliveryModeDto | null;
+  transcodeError: string | null;
+  /** Gesetzt wenn transcodeStatus === READY (Struktur je nach deliveryMode) */
+  playback: PlaybackMeta | null;
 };
 
 export type MediaListResponse = {

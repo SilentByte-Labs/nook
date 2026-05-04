@@ -14,6 +14,7 @@
     "dev:native": "pnpm --filter native dev",
     "dev:web": "pnpm --filter web dev",
     "dev:server": "pnpm --filter server dev",
+    "dev:worker": "pnpm --filter @nook/transcode-worker dev",
     "db:push": "pnpm --filter @nook/db db:push",
     "db:studio": "pnpm --filter @nook/db db:studio",
     "db:generate": "pnpm --filter @nook/db db:generate",

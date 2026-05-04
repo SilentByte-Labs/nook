@@ -1,13 +1,21 @@
 import prisma from "@nook/db";
+import { DeliveryMode, TranscodeStatus } from "@nook/db/enums";
 import { env } from "@nook/env/server";
-import type { MediaDetailDto, MediaListItemDto, MediaListResponse } from "@nook/types";
-import { mkdir, unlink } from "node:fs/promises";
+import { s3File } from "@nook/storage";
+import type {
+  MediaDetailDto,
+  MediaListItemDto,
+  MediaListResponse,
+  PlaybackMeta,
+  TranscodeJobPayload,
+} from "@nook/types";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { Hono } from "hono";
 
-import { parseHttpRange } from "../lib/http-range";
-import { absoluteMediaPath } from "../lib/media-path";
+import { rewriteHlsPlaylist } from "../lib/hls-playlist";
+import { transcodeQueue } from "../lib/queue";
+import { streamBlobResponse } from "../lib/stream-blob";
 import { requireUser } from "../middleware/require-user";
 
 const VIDEO_EXTENSIONS = new Set([".mp4", ".webm", ".mkv", ".mov", ".m4v"]);
@@ -34,6 +42,16 @@ function isAllowedVideo(mimeType: string, ext: string): boolean {
   return mimeType.startsWith("video/");
 }
 
+function parsePlayback(
+  status: TranscodeStatus,
+  meta: unknown,
+): PlaybackMeta | null {
+  if (status !== TranscodeStatus.READY || meta === null || meta === undefined) {
+    return null;
+  }
+  return meta as PlaybackMeta;
+}
+
 function toListItem(row: {
   id: string;
   title: string;
@@ -41,6 +59,7 @@ function toListItem(row: {
   mimeType: string;
   sizeBytes: bigint;
   createdAt: Date;
+  transcodeStatus: TranscodeStatus;
 }): MediaListItemDto {
   return {
     id: row.id,
@@ -49,6 +68,7 @@ function toListItem(row: {
     mimeType: row.mimeType,
     sizeBytes: row.sizeBytes.toString(),
     createdAt: row.createdAt.toISOString(),
+    transcodeStatus: row.transcodeStatus,
   };
 }
 
@@ -63,6 +83,10 @@ function toDetail(row: {
   durationSec: number | null;
   createdAt: Date;
   updatedAt: Date;
+  transcodeStatus: TranscodeStatus;
+  deliveryMode: DeliveryMode | null;
+  playbackMeta: unknown;
+  transcodeError: string | null;
 }): MediaDetailDto {
   return {
     ...toListItem(row),
@@ -70,54 +94,21 @@ function toDetail(row: {
     originalFilename: row.originalFilename,
     durationSec: row.durationSec,
     updatedAt: row.updatedAt.toISOString(),
+    deliveryMode: row.deliveryMode,
+    transcodeError: row.transcodeError,
+    playback: parsePlayback(row.transcodeStatus, row.playbackMeta),
   };
 }
 
-async function streamResponse(
-  absolutePath: string,
-  mimeType: string,
-  rangeHeader: string | undefined,
-  sendBody: boolean,
-): Promise<Response> {
-  const file = Bun.file(absolutePath);
-  const exists = await file.exists();
-  if (!exists) {
-    return new Response(null, { status: 404 });
+function mimeForHlsFile(filename: string): string {
+  const lower = filename.toLowerCase();
+  if (lower.endsWith(".m3u8")) {
+    return "application/vnd.apple.mpegurl";
   }
-
-  const size = file.size;
-  const baseHeaders = new Headers({
-    "Accept-Ranges": "bytes",
-    "Content-Type": mimeType,
-  });
-
-  if (!sendBody) {
-    baseHeaders.set("Content-Length", String(size));
-    return new Response(null, { status: 200, headers: baseHeaders });
+  if (lower.endsWith(".m4s") || lower.endsWith(".mp4")) {
+    return "video/mp4";
   }
-
-  const parsed = parseHttpRange(rangeHeader, size);
-
-  if (parsed === null) {
-    baseHeaders.set("Content-Length", String(size));
-    return new Response(file.stream(), { status: 200, headers: baseHeaders });
-  }
-
-  const { start, end } = parsed;
-  if (start >= size) {
-    return new Response(null, {
-      status: 416,
-      headers: {
-        "Content-Range": `bytes */${size}`,
-      },
-    });
-  }
-
-  const chunk = file.slice(start, end + 1);
-  baseHeaders.set("Content-Length", String(end - start + 1));
-  baseHeaders.set("Content-Range", `bytes ${start}-${end}/${size}`);
-
-  return new Response(chunk.stream(), { status: 206, headers: baseHeaders });
+  return "application/octet-stream";
 }
 
 export const mediaRoutes = new Hono();
@@ -177,36 +168,39 @@ mediaRoutes.post("/", async (c) => {
   }
 
   const id = randomUUID();
-  const storageKey = path.posix.join(user.id, `${id}${ext}`);
+  const sourceObjectKey = path.posix.join(
+    "originals",
+    user.id,
+    id,
+    `source${ext}`,
+  );
 
-  const root = path.resolve(env.MEDIA_ROOT);
-  await mkdir(root, { recursive: true });
-  const absPath = absoluteMediaPath(storageKey);
-  await mkdir(path.dirname(absPath), { recursive: true });
+  await Bun.write(
+    s3File(sourceObjectKey),
+    fileEntry,
+  );
 
-  await Bun.write(absPath, fileEntry);
+  const resolvedMime =
+    mimeType && mimeType !== "application/octet-stream"
+      ? mimeType
+      : `video/${ext.slice(1)}`;
 
-  let row;
-  try {
-    row = await prisma.media.create({
-      data: {
-        id,
-        userId: user.id,
-        title,
-        description,
-        storageKey,
-        mimeType:
-          mimeType && mimeType !== "application/octet-stream"
-            ? mimeType
-            : `video/${ext.slice(1)}`,
-        sizeBytes: BigInt(fileEntry.size),
-        originalFilename,
-      },
-    });
-  } catch (err) {
-    await unlink(absPath).catch(() => {});
-    throw err;
-  }
+  const row = await prisma.media.create({
+    data: {
+      id,
+      userId: user.id,
+      title,
+      description,
+      sourceObjectKey,
+      mimeType: resolvedMime,
+      sizeBytes: BigInt(fileEntry.size),
+      originalFilename,
+      transcodeStatus: TranscodeStatus.PENDING,
+    },
+  });
+
+  const payload: TranscodeJobPayload = { mediaId: id };
+  await transcodeQueue.add("transcode", payload);
 
   return c.json(toDetail(row), 201);
 });
@@ -221,23 +215,37 @@ mediaRoutes.get("/:id/stream", async (c) => {
     return c.json({ error: "Not found" }, 404);
   }
 
-  let absPath: string;
-  try {
-    absPath = absoluteMediaPath(row.storageKey);
-  } catch {
-    return c.json({ error: "Invalid storage" }, 500);
+  if (row.transcodeStatus !== TranscodeStatus.READY) {
+    return c.json(
+      {
+        error: "Playback not ready",
+        transcodeStatus: row.transcodeStatus,
+      },
+      409,
+    );
   }
 
-  const res = await streamResponse(
-    absPath,
-    row.mimeType,
+  if (
+    row.deliveryMode !== DeliveryMode.AV1_PROGRESSIVE ||
+    !row.playbackMeta ||
+    (row.playbackMeta as PlaybackMeta).type !== "av1"
+  ) {
+    return c.json({ error: "Use HLS endpoint for this asset" }, 404);
+  }
+
+  const key = (row.playbackMeta as PlaybackMeta & { type: "av1" }).objectKey;
+  const blob = s3File(key);
+  const exists = await blob.exists();
+  if (!exists) {
+    return c.json({ error: "Object missing" }, 404);
+  }
+
+  return streamBlobResponse(
+    blob,
+    "video/mp4",
     c.req.header("range"),
     true,
   );
-  if (res.status === 404) {
-    return c.json({ error: "File missing" }, 404);
-  }
-  return res;
 });
 
 mediaRoutes.on("HEAD", "/:id/stream", async (c) => {
@@ -250,14 +258,116 @@ mediaRoutes.on("HEAD", "/:id/stream", async (c) => {
     return c.body(null, 404);
   }
 
-  let absPath: string;
-  try {
-    absPath = absoluteMediaPath(row.storageKey);
-  } catch {
-    return c.body(null, 500);
+  if (row.transcodeStatus !== TranscodeStatus.READY) {
+    return c.body(null, 409);
   }
 
-  return streamResponse(absPath, row.mimeType, undefined, false);
+  if (
+    row.deliveryMode !== DeliveryMode.AV1_PROGRESSIVE ||
+    !row.playbackMeta ||
+    (row.playbackMeta as PlaybackMeta).type !== "av1"
+  ) {
+    return c.body(null, 404);
+  }
+
+  const key = (row.playbackMeta as PlaybackMeta & { type: "av1" }).objectKey;
+  const blob = s3File(key);
+  const exists = await blob.exists();
+  if (!exists) {
+    return c.body(null, 404);
+  }
+
+  return streamBlobResponse(blob, "video/mp4", undefined, false);
+});
+
+mediaRoutes.get("/:id/hls/:filename", async (c) => {
+  const user = c.get("user");
+  const id = c.req.param("id");
+  const filename = c.req.param("filename");
+
+  const row = await prisma.media.findFirst({
+    where: { id, userId: user.id },
+  });
+  if (!row) {
+    return c.json({ error: "Not found" }, 404);
+  }
+
+  if (row.transcodeStatus !== TranscodeStatus.READY) {
+    return c.json({ error: "Playback not ready", transcodeStatus: row.transcodeStatus }, 409);
+  }
+
+  if (
+    row.deliveryMode !== DeliveryMode.HLS_H264 ||
+    !row.playbackMeta ||
+    (row.playbackMeta as PlaybackMeta).type !== "hls"
+  ) {
+    return c.json({ error: "Not found" }, 404);
+  }
+
+  const meta = row.playbackMeta as PlaybackMeta & { type: "hls" };
+  const objectKey = `${meta.prefix}${filename}`;
+  const blob = s3File(objectKey);
+  const exists = await blob.exists();
+  if (!exists) {
+    return c.json({ error: "Not found" }, 404);
+  }
+
+  const mime = mimeForHlsFile(filename);
+
+  if (filename.endsWith(".m3u8")) {
+    const body = await blob.text();
+    const url = new URL(c.req.url);
+    const apiBase = `${url.origin}/api/media/${id}/hls`;
+    const rewritten = rewriteHlsPlaylist(body, apiBase);
+    return c.body(rewritten, 200, {
+      "Content-Type": mime,
+      "Cache-Control": "no-store",
+    });
+  }
+
+  return streamBlobResponse(blob, mime, c.req.header("range"), true);
+});
+
+mediaRoutes.on("HEAD", "/:id/hls/:filename", async (c) => {
+  const user = c.get("user");
+  const id = c.req.param("id");
+  const filename = c.req.param("filename");
+
+  const row = await prisma.media.findFirst({
+    where: { id, userId: user.id },
+  });
+  if (!row) {
+    return c.body(null, 404);
+  }
+
+  if (row.transcodeStatus !== TranscodeStatus.READY) {
+    return c.body(null, 409);
+  }
+
+  if (
+    row.deliveryMode !== DeliveryMode.HLS_H264 ||
+    !row.playbackMeta ||
+    (row.playbackMeta as PlaybackMeta).type !== "hls"
+  ) {
+    return c.body(null, 404);
+  }
+
+  const meta = row.playbackMeta as PlaybackMeta & { type: "hls" };
+  const objectKey = `${meta.prefix}${filename}`;
+  const blob = s3File(objectKey);
+  const exists = await blob.exists();
+  if (!exists) {
+    return c.body(null, 404);
+  }
+
+  const mime = mimeForHlsFile(filename);
+  if (filename.endsWith(".m3u8")) {
+    return c.body(null, 200, {
+      "Content-Type": mime,
+    });
+  }
+
+  return streamBlobResponse(blob, mime, undefined, false);
 });
 
 mediaRoutes.get("/:id", async (c) => {
@@ -282,16 +392,29 @@ mediaRoutes.delete("/:id", async (c) => {
     return c.json({ error: "Not found" }, 404);
   }
 
-  let absPath: string;
-  try {
-    absPath = absoluteMediaPath(row.storageKey);
-  } catch {
-    await prisma.media.delete({ where: { id: row.id } });
-    return c.body(null, 204);
+  const keys = new Set<string>();
+  keys.add(row.sourceObjectKey);
+  const pb = row.playbackMeta as PlaybackMeta | null;
+  if (pb?.type === "av1") {
+    keys.add(pb.objectKey);
+  }
+  if (pb?.type === "hls") {
+    for (const k of pb.objectKeys) {
+      keys.add(k);
+    }
   }
 
   await prisma.media.delete({ where: { id: row.id } });
-  await unlink(absPath).catch(() => {});
+
+  await Promise.all(
+    [...keys].map(async (key) => {
+      try {
+        await s3File(key).delete();
+      } catch {
+        /* ignore */
+      }
+    }),
+  );
 
   return c.body(null, 204);
 });
